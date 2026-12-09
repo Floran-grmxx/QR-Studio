@@ -12,7 +12,9 @@ object QrParser {
         val ssid: String,
         val password: String,
         val encryption: QrPayload.WifiEncryption,
-        val hidden: Boolean
+        val hidden: Boolean,
+        /** WPA3 (T:WPA3 or T:SAE): needs a WPA3 passphrase when joining, not a WPA2 one. */
+        val wpa3: Boolean = false
     )
 
     /**
@@ -43,7 +45,7 @@ object QrParser {
 
     /**
      * Best-effort recovery of form fields from a payload, or null when the
-     * content cannot be edited as a form (embedded files, MECARD contacts…).
+     * content cannot be edited as a form (embedded files, contacts with extra fields…).
      */
     fun toForm(content: String, type: QrType): FormPrefill? {
         val value = content.trim()
@@ -59,11 +61,11 @@ object QrParser {
                     wifiHidden = it.hidden
                 )
             }
-            QrType.EMAIL -> parseMailto(value)
+            QrType.EMAIL -> parseMailto(matMsgToMailto(value) ?: value)
             QrType.SMS -> parseSms(value)
             QrType.PHONE -> FormPrefill(type, phoneNumber = stripPrefix(value, "tel:").trim())
             QrType.GEO -> parseGeo(value)
-            QrType.CONTACT -> parseVCard(value)
+            QrType.CONTACT -> parseVCard(meCardToVCard(value) ?: value)
             QrType.FILE -> null
         }
     }
@@ -76,16 +78,69 @@ object QrParser {
         val ssid = fields["S"] ?: return null
         val password = fields["P"] ?: ""
         val hidden = fields["H"]?.equals("true", ignoreCase = true) == true
-        val encryption = when (type.uppercase()) {
-            "WPA", "WPA2", "WPA3" -> QrPayload.WifiEncryption.WPA
+        val upperType = type.uppercase()
+        val encryption = when (upperType) {
+            "WPA", "WPA2", "WPA3", "SAE" -> QrPayload.WifiEncryption.WPA
             "WEP" -> QrPayload.WifiEncryption.WEP
             else -> QrPayload.WifiEncryption.NONE
         }
-        return WifiInfo(ssid, password, encryption, hidden)
+        return WifiInfo(ssid, password, encryption, hidden, wpa3 = upperType == "WPA3" || upperType == "SAE")
     }
 
-    private fun splitWifiFields(body: String): Map<String, String> {
-        val result = mutableMapOf<String, String>()
+    /**
+     * Converts a DoCoMo `MATMSG:TO:…;SUB:…;BODY:…;;` e-mail into a standard mailto: link
+     * that mail apps understand. Returns null when [content] is not a MATMSG payload.
+     */
+    fun matMsgToMailto(content: String): String? {
+        val value = content.trim()
+        if (!value.startsWith("MATMSG:", ignoreCase = true)) return null
+        val fields = splitWifiFields(value.substring("MATMSG:".length))
+        return QrPayload.email(
+            to = fields["TO"].orEmpty(),
+            subject = fields["SUB"].orEmpty(),
+            body = fields["BODY"].orEmpty()
+        )
+    }
+
+    /**
+     * Converts a DoCoMo `MECARD:N:Doe,John;TEL:…;EMAIL:…;;` contact into a vCard that the
+     * contacts app can import. Returns null when [content] is not a MECARD payload.
+     */
+    fun meCardToVCard(content: String): String? {
+        val value = content.trim()
+        if (!value.startsWith("MECARD:", ignoreCase = true)) return null
+        val fieldList = splitFieldList(value.substring("MECARD:".length))
+        val fields = fieldList.toMap()
+        // A business card often lists several numbers or addresses: keep them all.
+        val phones = fieldList.filter { it.first == "TEL" }.map { it.second.trim() }.filter(String::isNotEmpty)
+        val emails = fieldList.filter { it.first == "EMAIL" }.map { it.second.trim() }.filter(String::isNotEmpty)
+        // MECARD names are "Last,First": show them as "First Last".
+        val nameParts = fields["N"].orEmpty().split(',').map(String::trim).filter(String::isNotEmpty)
+        val fullName = nameParts.reversed().joinToString(" ")
+        val card = QrPayload.vCard(
+            fullName = fullName,
+            organization = fields["ORG"].orEmpty(),
+            title = "",
+            phone = phones.firstOrNull().orEmpty(),
+            email = emails.firstOrNull().orEmpty(),
+            url = fields["URL"].orEmpty(),
+            address = fields["ADR"].orEmpty(),
+            note = fields["NOTE"].orEmpty()
+        )
+        val extraLines = phones.drop(1).map { "TEL;TYPE=CELL:${oneLine(it)}" } +
+            emails.drop(1).map { "EMAIL:${oneLine(it)}" }
+        if (extraLines.isEmpty()) return card
+        return card.removeSuffix("END:VCARD") + extraLines.joinToString("\n", postfix = "\n") + "END:VCARD"
+    }
+
+    /** Values of the extra vCard lines must not inject further lines. */
+    private fun oneLine(value: String): String = value.replace("\r", " ").replace("\n", " ")
+
+    private fun splitWifiFields(body: String): Map<String, String> = splitFieldList(body).toMap()
+
+    /** `KEY:value;` fields in order, keys upper-cased; repeated keys are all kept. */
+    private fun splitFieldList(body: String): List<Pair<String, String>> {
+        val result = mutableListOf<Pair<String, String>>()
         val current = StringBuilder()
         val tokens = mutableListOf<String>()
         var i = 0
@@ -106,7 +161,7 @@ object QrParser {
         if (current.isNotEmpty()) tokens.add(current.toString())
         tokens.forEach { token ->
             val idx = token.indexOf(':')
-            if (idx > 0) result[token.substring(0, idx).uppercase()] = token.substring(idx + 1)
+            if (idx > 0) result.add(token.substring(0, idx).uppercase() to token.substring(idx + 1))
         }
         return result
     }

@@ -36,9 +36,12 @@ object QrActions {
             QrType.URL -> openUri(context, QrPayload.url(content))
             QrType.PHONE -> safeStart(context, Intent(Intent.ACTION_DIAL, Uri.parse(content)))
             QrType.SMS -> sendSms(context, content)
-            QrType.EMAIL -> safeStart(context, Intent(Intent.ACTION_SENDTO, Uri.parse(content)))
+            QrType.EMAIL -> safeStart(
+                context,
+                Intent(Intent.ACTION_SENDTO, Uri.parse(QrParser.matMsgToMailto(content) ?: content))
+            )
             QrType.GEO -> openUri(context, content)
-            QrType.CONTACT -> addContact(context, content)
+            QrType.CONTACT -> addContact(context, QrParser.meCardToVCard(content) ?: content)
             QrType.WIFI -> joinWifi(context, content)
             QrType.TEXT, QrType.FILE -> Unit
         }
@@ -60,7 +63,7 @@ object QrActions {
 
     private fun addContact(context: Context, vcard: String) {
         try {
-            val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+            val dir = SharedCache.directory(context).apply { mkdirs() }
             val file = File(dir, "contact_${System.currentTimeMillis()}.vcf")
             file.writeText(vcard)
             val uri = androidx.core.content.FileProvider.getUriForFile(
@@ -89,9 +92,13 @@ object QrActions {
             info.encryption != QrPayload.WifiEncryption.WEP
         ) {
             try {
-                val builder = WifiNetworkSuggestion.Builder().setSsid(info.ssid)
+                val builder = WifiNetworkSuggestion.Builder()
+                    .setSsid(info.ssid)
+                    // A hidden network does not broadcast its name: it must be probed for.
+                    .setIsHiddenSsid(info.hidden)
                 if (info.encryption == QrPayload.WifiEncryption.WPA && info.password.isNotEmpty()) {
-                    builder.setWpa2Passphrase(info.password)
+                    if (info.wpa3) builder.setWpa3Passphrase(info.password)
+                    else builder.setWpa2Passphrase(info.password)
                 }
                 val suggestions = arrayListOf(builder.build())
                 val intent = Intent(Settings.ACTION_WIFI_ADD_NETWORKS).apply {

@@ -2,6 +2,7 @@ package com.qrstudio
 
 import android.app.Application
 import com.qrstudio.core.data.HistoryRepository
+import com.qrstudio.core.util.SharedCache
 import com.qrstudio.widget.QrWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +18,8 @@ class QrStudioApp : Application() {
     override fun onCreate() {
         super.onCreate()
         HistoryRepository.init(this)
+        // Shared QR images and contact cards pile up in cache/shared: drop the old ones.
+        appScope.launch(Dispatchers.IO) { SharedCache.purgeOldFiles(SharedCache.directory(this@QrStudioApp)) }
         // Keep the home-screen widget in sync with the most recent pinned entry.
         // The first emission also refreshes the widget on process start, which
         // is a no-op when none is placed.

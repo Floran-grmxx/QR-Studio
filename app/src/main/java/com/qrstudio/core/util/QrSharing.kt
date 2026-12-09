@@ -89,7 +89,7 @@ object QrSharing {
 
     private fun cacheImageUri(context: Context, bitmap: Bitmap): Uri? {
         return try {
-            val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+            val dir = SharedCache.directory(context).apply { mkdirs() }
             val file = File(dir, "qr_${System.currentTimeMillis()}.png")
             FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)

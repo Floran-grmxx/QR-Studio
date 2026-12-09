@@ -168,8 +168,54 @@ class QrParserTest {
     }
 
     @Test
-    fun `mecard contact is not editable`() {
-        assertNull(QrParser.toForm("MECARD:N:Doe,John;;", QrType.CONTACT))
+    fun `mecard contact is converted to an editable contact`() {
+        val form = QrParser.toForm("MECARD:N:Doe,John;TEL:0600000000;;", QrType.CONTACT)
+        assertNotNull(form)
+        assertEquals("John Doe", form!!.contactName)
+        assertEquals("0600000000", form.contactPhone)
+    }
+
+    @Test
+    fun `mecard becomes a vcard the contacts app can import`() {
+        val vCard = QrParser.meCardToVCard("MECARD:N:Doe,John;TEL:+33600000000;EMAIL:john@doe.fr;;")
+        assertNotNull(vCard)
+        assertTrue(vCard!!.startsWith("BEGIN:VCARD"))
+        assertTrue(vCard.contains("FN:John Doe"))
+        assertTrue(vCard.contains("TEL;TYPE=CELL:+33600000000"))
+        assertTrue(vCard.contains("EMAIL:john@doe.fr"))
+        assertNull(QrParser.meCardToVCard("BEGIN:VCARD\nEND:VCARD"))
+    }
+
+    // ---- MATMSG ----
+
+    @Test
+    fun `matmsg becomes a mailto link`() {
+        assertEquals(
+            "mailto:a@b.com?subject=Hello%20you&body=Hi",
+            QrParser.matMsgToMailto("MATMSG:TO:a@b.com;SUB:Hello you;BODY:Hi;;")
+        )
+        assertNull(QrParser.matMsgToMailto("mailto:a@b.com"))
+    }
+
+    @Test
+    fun `matmsg is editable as an e-mail form`() {
+        val form = QrParser.toForm("MATMSG:TO:a@b.com;SUB:Sujet;BODY:Texte;;", QrType.EMAIL)
+        assertNotNull(form)
+        assertEquals("a@b.com", form!!.emailTo)
+        assertEquals("Sujet", form.emailSubject)
+        assertEquals("Texte", form.emailBody)
+    }
+
+    // ---- Wi-Fi WPA3 / hidden ----
+
+    @Test
+    fun `wpa3 and hidden flags are read`() {
+        val wpa3 = QrParser.parseWifi("WIFI:T:WPA3;S:Home;P:secret;H:true;;")!!
+        assertTrue(wpa3.wpa3)
+        assertTrue(wpa3.hidden)
+        assertEquals(QrPayload.WifiEncryption.WPA, wpa3.encryption)
+        assertTrue(QrParser.parseWifi("WIFI:T:SAE;S:Home;P:secret;;")!!.wpa3)
+        assertFalse(QrParser.parseWifi("WIFI:T:WPA;S:Home;P:secret;;")!!.wpa3)
     }
 
     @Test
@@ -218,5 +264,15 @@ class QrParserTest {
     @Test
     fun `file payloads are not editable`() {
         assertNull(QrParser.toForm("qrsf:1:0:text/plain:aGVsbG8=", QrType.FILE))
+    }
+
+    @Test
+    fun `MECARD keeps every phone number and e-mail`() {
+        val vCard = QrParser.meCardToVCard("MECARD:N:Doe,John;TEL:0601;TEL:0602;EMAIL:a@b.fr;EMAIL:c@d.fr;;")!!
+        assertTrue(vCard.contains("TEL;TYPE=CELL:0601\n"))
+        assertTrue(vCard.contains("TEL;TYPE=CELL:0602\n"))
+        assertTrue(vCard.contains("EMAIL:a@b.fr\n"))
+        assertTrue(vCard.contains("EMAIL:c@d.fr\n"))
+        assertTrue(vCard.endsWith("\nEND:VCARD"))
     }
 }

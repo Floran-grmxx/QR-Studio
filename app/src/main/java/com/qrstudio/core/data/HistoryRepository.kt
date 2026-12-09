@@ -113,7 +113,7 @@ object HistoryRepository {
      * number of entries added, or null when the text is not a valid export.
      */
     fun importJson(json: String): Int? {
-        val imported = runCatching { parseJsonArray(JSONArray(json)) }.getOrNull() ?: return null
+        val imported = runCatching { parseJsonArray(JSONArray(json), trustStoredType = false) }.getOrNull() ?: return null
         var added = 0
         _items.update { current ->
             // Seeded with the current entries, then grown as newcomers are kept,
@@ -159,7 +159,7 @@ object HistoryRepository {
     private fun readFromDisk(): List<HistoryItem> = synchronized(lock) {
         if (!file.exists()) return emptyList()
         return try {
-            parseJsonArray(JSONArray(file.readText()))
+            parseJsonArray(JSONArray(file.readText()), trustStoredType = true)
         } catch (e: Exception) {
             emptyList()
         }
@@ -179,7 +179,18 @@ object HistoryRepository {
         }
     }
 
-    private fun parseJsonArray(array: JSONArray): List<HistoryItem> = buildList {
+    /**
+     * The app's own history file is trusted. An imported file is not: its "type" field could
+     * label `intent://` or `javascript:` as a URL, so the type is recomputed from the content.
+     */
+    internal fun resolveType(storedType: String?, content: String, trustStoredType: Boolean): QrType =
+        if (trustStoredType) {
+            runCatching { QrType.valueOf(storedType.orEmpty()) }.getOrDefault(QrType.TEXT)
+        } else {
+            QrType.detect(content)
+        }
+
+    private fun parseJsonArray(array: JSONArray, trustStoredType: Boolean): List<HistoryItem> = buildList {
         for (i in 0 until array.length()) {
             // Per-entry recovery: one malformed entry must not discard the rest.
             runCatching {
@@ -191,8 +202,7 @@ object HistoryRepository {
                     HistoryItem(
                         id = obj.getString("id"),
                         content = content,
-                        type = runCatching { QrType.valueOf(obj.getString("type")) }
-                            .getOrDefault(QrType.TEXT),
+                        type = resolveType(obj.optString("type"), content, trustStoredType),
                         origin = runCatching { HistoryOrigin.valueOf(obj.getString("origin")) }
                             .getOrDefault(HistoryOrigin.SCANNED),
                         timestamp = obj.getLong("timestamp"),

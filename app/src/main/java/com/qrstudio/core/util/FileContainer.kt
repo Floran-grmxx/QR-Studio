@@ -46,7 +46,7 @@ object FileContainer {
                     val raw = Base64.decode(base64, Base64.NO_WRAP)
                     // inflate() returns null past its output ceiling (decompression bomb guard).
                     val bytes = if (flag == "1") Compression.inflate(raw) else raw
-                    if (bytes == null) null else Decoded(mime, bytes, nameFor(mime))
+                    if (bytes == null) null else decoded(mime, bytes)
                 }
             }
             payload.startsWith("data:") -> {
@@ -62,7 +62,7 @@ object FileContainer {
                     } else {
                         URLDecoder.decode(data, "UTF-8").toByteArray(Charsets.UTF_8)
                     }
-                    Decoded(mime, bytes, nameFor(mime))
+                    decoded(mime, bytes)
                 }
             }
             else -> null
@@ -71,9 +71,32 @@ object FileContainer {
         null
     }
 
+    /** File types a scanned QR may hand to MediaStore as they are. */
+    private val SAFE_MIME_TYPES = setOf(
+        "image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "text/plain"
+    )
+
+    /**
+     * The MIME type comes from an untrusted QR: anything outside the whitelist (an .apk,
+     * an .html page, an svg) is saved as plain text or as an inert binary file.
+     */
+    internal fun safeMimeType(declared: String): String {
+        val normalized = declared.trim().lowercase().let { if (it == "image/jpg") "image/jpeg" else it }
+        return when {
+            normalized in SAFE_MIME_TYPES -> normalized
+            normalized.startsWith("text/") -> "text/plain"
+            else -> "application/octet-stream"
+        }
+    }
+
+    private fun decoded(declaredMime: String, bytes: ByteArray): Decoded {
+        val mime = safeMimeType(declaredMime)
+        return Decoded(mime, bytes, nameFor(mime))
+    }
+
     private fun nameFor(mimeType: String): String {
         val extension = when {
-            mimeType == "image/jpeg" || mimeType == "image/jpg" -> "jpg"
+            mimeType == "image/jpeg" -> "jpg"
             mimeType == "image/png" -> "png"
             mimeType == "image/webp" -> "webp"
             mimeType == "image/gif" -> "gif"

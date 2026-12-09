@@ -1,7 +1,7 @@
 # SUIVI — QR Studio
 
 ## 🧭 Ligne directrice
-> **MàJ : 2026-11-25** — App Android « QR Studio » : tout transformer en QR code + lecteur caméra + historique. **v1.1 publiée** (date abrégée `jj/mm/aa hh:mm` dans l'historique, capture refaite), APK : https://github.com/Floran-grmxx/QR-Studio/releases/latest/download/QR-Studio.apk . v1.1 release installée sur le Redmi (2026-11-25, la debug désinstallée ; historique sauvegardé dans `backups/` et copié dans Téléchargements/qrstudio-historique.json pour réimport). Prochaine priorité : à définir.
+> **MàJ : 2026-12-08** — App Android « QR Studio » : tout transformer en QR code + lecteur caméra + historique. **v1.1 publiée** (APK : https://github.com/Floran-grmxx/QR-Studio/releases/latest/download/QR-Studio.apk), installée sur le Redmi. **Correctifs de l'audit 2026-12-08 (passes 1 et 2) faits en local, non publiés** (type recalculé à l'import d'historique, MIME en liste blanche, MATMSG/MECARD avec tous les numéros et e-mails, Wi-Fi caché + WPA3, caméra refusée → réglages, purge de `cache/shared`). Build debug OK, 45 tests verts. Prochaine priorité : tester ces correctifs sur le Redmi puis publier une v1.2 (push + release).
 
 ## ✅ Fait
 - [x] Cadrage technique (versions alignées sur AlcoLimit : AGP 9.1.1, Kotlin 2.1.20, Gradle 9.3.1, Compose BOM 2025.01.00, compileSdk 36, minSdk 26, Java 17)
@@ -45,6 +45,17 @@
 - [x] Historique : date abrégée `jj/mm/aa hh:mm` dans chaque ligne (la date complète était coupée) ; la fiche détaillée garde la date longue (2026-11-24)
 
 ## ⏳ Reste à faire
+- [x] **Audit 2026-12-08** (build debug OK, 44 tests verts) :
+  - [x] ⚪ Import d'historique : type recalculé avec `QrType.detect` (un `intent://` ou `javascript:` ne passe plus pour un lien) ; l'historique local garde son type (`resolveType`, 3 tests)
+  - [x] ⚪ MIME d'un fichier venu d'un QR : liste blanche (images, PDF, texte) ; `.apk`/`.html`/svg → `application/octet-stream` ou `text/plain` (`FileContainer.safeMimeType`, 2 tests)
+  - [x] ⚪ `MATMSG:` converti en `mailto:` et `MECARD:` en vCard (action + édition, 4 tests)
+  - [x] ⚪ Wi-Fi : réseau caché (`setIsHiddenSsid`) et WPA3/SAE (`setWpa3Passphrase`) pris en compte (1 test)
+  - [x] ⚪ Caméra refusée définitivement : bouton « Ouvrir les réglages » + permission relue au retour
+  - [x] ⚪ `cache/shared` purgé au démarrage (fichiers de plus de 24 h, `SharedCache`, 2 tests)
+- [x] **Audit 2026-12-08 — passe 2** (build debug OK, 45 tests verts ; aucune régression des correctifs de la passe 1, aucune nouvelle faille) :
+  - [x] ⚪ `MECARD` avec plusieurs `TEL`/`EMAIL` : seul le dernier était gardé à l'ajout du contact → tous conservés (`QrParser.splitFieldList`, 1 test)
+  - Vu, non corrigé (bénin) : fermer la demande de permission caméra sans répondre peut afficher « Ouvrir les réglages » au lieu de redemander ; le bouton reste fonctionnel
+- [ ] Tester sur le Redmi les correctifs de l'audit : QR `MATMSG`/`MECARD`, Wi-Fi caché/WPA3, refus définitif de la caméra → réglages, enregistrement d'un fichier `.apk` venu d'un QR (doit sortir en `.bin`)
 - [ ] **Tester l'APK signé v1.0 sur appareil réel** : installer depuis https://github.com/Gourmaxx/QR-Studio/releases/latest/download/QR-Studio.apk
 - [x] Tests unitaires lancés (`testDebugUnitTest`) : 33 tests verts (2026-11-25)
 - [ ] Tester sur appareil réel : scan caméra (zoom/focus/vibration), connexion WiFi (Android 11+), enregistrement galerie (Android ≤9 = demande de permission), widget (épingler une entrée puis poser le widget), shortcut Scanner, export/import d'historique entre deux appareils

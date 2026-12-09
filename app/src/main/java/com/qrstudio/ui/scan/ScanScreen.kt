@@ -1,7 +1,9 @@
 package com.qrstudio.ui.scan
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -10,6 +12,7 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -51,7 +54,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.qrstudio.core.qr.QrDecoder
@@ -80,9 +85,25 @@ fun ScanScreen(
     }
     var torchOn by remember { mutableStateOf(false) }
 
+    // True once Android stops showing the dialog ("don't ask again" or two refusals):
+    // the button then opens the app settings instead of doing nothing.
+    var permissionBlocked by rememberSaveable { mutableStateOf(false) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { granted -> hasPermission = granted }
+    ) { granted ->
+        hasPermission = granted
+        val activity = context as? Activity
+        permissionBlocked = !granted && activity != null &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
+    }
+
+    // Coming back from the settings screen: pick up a permission granted there.
+    LifecycleResumeEffect(Unit) {
+        hasPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        onPauseOrDispose { }
+    }
 
     LaunchedEffect(Unit) {
         if (!hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
@@ -149,7 +170,11 @@ fun ScanScreen(
             )
         } else {
             PermissionPrompt(
-                onRequest = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                permissionBlocked = permissionBlocked,
+                onRequest = {
+                    if (permissionBlocked) openAppSettings(context)
+                    else permissionLauncher.launch(Manifest.permission.CAMERA)
+                },
                 onImportImage = {
                     galleryPicker.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -235,6 +260,7 @@ private fun ScanControls(
 
 @Composable
 private fun PermissionPrompt(
+    permissionBlocked: Boolean,
     onRequest: () -> Unit,
     onImportImage: () -> Unit,
     modifier: Modifier = Modifier
@@ -255,14 +281,19 @@ private fun PermissionPrompt(
             style = MaterialTheme.typography.titleLarge
         )
         Text(
-            text = "Autorisez la caméra pour scanner des QR codes en direct, " +
-                "ou importez une image existante.",
+            text = if (permissionBlocked) {
+                "La caméra a été refusée. Autorisez-la dans les réglages de l'application, " +
+                    "ou importez une image existante."
+            } else {
+                "Autorisez la caméra pour scanner des QR codes en direct, " +
+                    "ou importez une image existante."
+            },
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Button(onClick = onRequest, modifier = Modifier.fillMaxWidth()) {
-            Text("Autoriser la caméra")
+            Text(if (permissionBlocked) "Ouvrir les réglages" else "Autoriser la caméra")
         }
         androidx.compose.material3.OutlinedButton(
             onClick = onImportImage,
@@ -271,6 +302,18 @@ private fun PermissionPrompt(
             Icon(Icons.Outlined.PhotoLibrary, contentDescription = null)
             Text("Importer une image", modifier = Modifier.padding(start = 8.dp))
         }
+    }
+}
+
+/** Opens this app's system settings page, where a blocked permission can be granted. */
+private fun openAppSettings(context: Context) {
+    runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                .setData(Uri.fromParts("package", context.packageName, null))
+        )
+    }.onFailure {
+        Toast.makeText(context, "Impossible d'ouvrir les réglages.", Toast.LENGTH_SHORT).show()
     }
 }
 
